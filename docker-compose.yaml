@@ -3,8 +3,8 @@
 #
 # Lives in the apiGateway repository: the gateway is the entry point of the whole
 # system, so this file is the place where the full stack is assembled and started.
-# authService and userService are built from the sibling repositories (../authService,
-# ../userService) — jACApp and apiGateway must sit next to each other.
+# authService, userService and orderService are built from the sibling repositories
+# (../authService, ../userService, ../orderService).
 #
 # Usage:
 #   1. copy .env.example to .env and fill the values
@@ -131,6 +131,53 @@ services:
     networks:
       - jacapp-network
 
+  # --- Order Service DB ---
+  order-db:
+    image: postgres:15-alpine
+    container_name: order-service-postgres
+    environment:
+      POSTGRES_DB: ${ORDER_DB_NAME:-orderdb}
+      POSTGRES_USER: ${ORDER_DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${ORDER_DB_PASSWORD:?ORDER_DB_PASSWORD_is_required}
+    volumes:
+      - order_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${ORDER_DB_USERNAME:-postgres} -d ${ORDER_DB_NAME:-orderdb}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - jacapp-network
+
+  # --- Order Service (not exposed: reachable only via the gateway) ---
+  order-app:
+    build: ../orderService
+    container_name: order-service-app
+    depends_on:
+      order-db:
+        condition: service_healthy
+      user-app:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - POSTGRES_HOST=order-db
+      - POSTGRES_DB=${ORDER_DB_NAME:-orderdb}
+      - POSTGRES_USER=${ORDER_DB_USERNAME:-postgres}
+      - POSTGRES_PASSWORD=${ORDER_DB_PASSWORD:?ORDER_DB_PASSWORD_is_required}
+      - USER_SERVICE_URL=http://user-app:8081
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:?INTERNAL_API_KEY_is_required}
+      - KEYCLOAK_JWK_SET_URI=http://keycloak:8080/realms/jacapp/protocol/openid-connect/certs
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:8082/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    networks:
+      - jacapp-network
+
   # --- API Gateway (single entry point) ---
   api-gateway:
     build: .
@@ -140,12 +187,15 @@ services:
         condition: service_healthy
       user-app:
         condition: service_healthy
+      order-app:
+        condition: service_healthy
     environment:
       - SPRING_PROFILES_ACTIVE=docker
       - KEYCLOAK_ADMIN_URL=http://keycloak:8080
       - KEYCLOAK_JWK_SET_URI=http://keycloak:8080/realms/jacapp/protocol/openid-connect/certs
       - KEYCLOAK_CLIENT_SECRET=${JC_CLIENT_SECRET:?JC_CLIENT_SECRET_is_required}
       - USER_SERVICE_URL=http://user-app:8081
+      - ORDER_SERVICE_URL=http://order-app:8082
       - INTERNAL_API_KEY=${INTERNAL_API_KEY:?INTERNAL_API_KEY_is_required}
     ports:
       - "8080:8080"
@@ -166,3 +216,4 @@ networks:
 volumes:
   keycloak_db_data:
   user_db_data:
+  order_db_data:

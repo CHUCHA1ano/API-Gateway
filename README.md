@@ -6,7 +6,7 @@ Stack: **Spring Cloud Gateway (WebFlux)** + Spring Boot 4.1.1 / Java 21.
 
 ## Responsibilities
 
-- Routes all client traffic to the downstream services (`authService`/Keycloak, `userService`).
+- Routes all client traffic to the downstream services (`authService`/Keycloak, `userService`, `orderService`).
 - Checks the JWT access token on every endpoint except **Login** and **Register**.
 - Custom registration flow: credentials go to the Authentication Service (Keycloak),
   profile data goes to the User Service (`POST /api/internal/users`); the gateway
@@ -47,11 +47,29 @@ mvnw.cmd spring-boot:run    # profile: local
 ## Run (docker)
 
 Built and started by `docker-compose.yaml` in this repository (profile: docker,
-service `api-gateway`, port 8080). The compose also builds `../authService` and
-`../userService` — the apiGateway clone must sit next to jACApp.
+service `api-gateway`, port 8080). The compose also builds `../authService`,
+`../userService` and `../orderService` — all four repositories must sit next to
+each other.
+
+## Routes
+
+| Path | Downstream | Notes |
+|---|---|---|
+| `POST /api/auth/login` | Keycloak | rewritten to the token endpoint |
+| `POST /api/auth/register` | gateway itself | registration saga (Keycloak + profile) |
+| `/api/users/**` | `USER_SERVICE_URL` (8081) | user profiles, cards |
+| `/api/orders/**` | `ORDER_SERVICE_URL` (8082) | orders; JWT required |
+| `/swagger-ui/**`, `/api-docs/**`, `/v3/api-docs/**` | `USER_SERVICE_URL` | userService OpenAPI |
+
+`ORDER_SERVICE_URL` defaults to `http://localhost:8082` locally and is set to
+`http://order-app:8082` in the docker compose.
+
+Only the userService Swagger UI is proxied: `/api-docs` is a single path and cannot
+point at two services. orderService OpenAPI is available directly on port 8082.
 
 ## Status
 
-Implemented: routes (login proxy, `/api/users/**`, swagger proxy), reactive JWT security,
-the custom registration flow with compensation, and tests for the whole flow
-(`RegistrationFlowTest`, WebTestClient with mocked downstream clients).
+Implemented: routes (login proxy, `/api/users/**`, `/api/orders/**`, swagger proxy),
+reactive JWT security, the custom registration flow with compensation, and tests for
+the whole flow (`RegistrationFlowTest`, `OrderRouteTest`, WebTestClient with mocked
+downstream clients).
