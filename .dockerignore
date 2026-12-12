@@ -1,0 +1,11 @@
+# Keep the Docker build context small and free of secrets.
+.git
+.gitignore
+.env
+.env.example
+docker-compose*.yaml
+target/
+.idea/
+*.iml
+*.log
+gw-*.txt
