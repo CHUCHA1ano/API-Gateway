@@ -1,13 +1,9 @@
-spring:
-  security:
-    oauth2:
-      resourceserver:
-        jwt:
-          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://keycloak:8080/realms/jacapp/protocol/openid-connect/certs}
-
-keycloak:
-  admin:
-    url: ${KEYCLOAK_ADMIN_URL:http://keycloak:8080}
-
-user-service:
-  base-url: ${USER_SERVICE_URL:http://user-app:8081}
+# Docker profile: downstream services are addressed by their compose service names.
+# The compose passes the same variables explicitly; the defaults below keep the
+# profile usable without them.
+services:
+  keycloak-url: ${KEYCLOAK_ADMIN_URL:http://keycloak:8080}
+  keycloak-jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://keycloak:8080/realms/jacapp/protocol/openid-connect/certs}
+  user-url: ${USER_SERVICE_URL:http://user-app:8081}
+  order-url: ${ORDER_SERVICE_URL:http://order-app:8082}
+  payment-url: ${PAYMENT_SERVICE_URL:http://payment-app:8083}

@@ -6,7 +6,8 @@ Stack: **Spring Cloud Gateway (WebFlux)** + Spring Boot 4.1.1 / Java 21.
 
 ## Responsibilities
 
-- Routes all client traffic to the downstream services (`authService`/Keycloak, `userService`, `orderService`).
+- Routes all client traffic to the downstream services (`authService`/Keycloak,
+  `userService`, `orderService`, `paymentService`).
 - Checks the JWT access token on every endpoint except **Login** and **Register**.
 - Custom registration flow: credentials go to the Authentication Service (Keycloak),
   profile data goes to the User Service (`POST /api/internal/users`); the gateway
@@ -31,6 +32,27 @@ Response: **201** with the saved profile (the User Service response body is pass
 The gateway also routes `POST /api/users` to the User Service — that is the service's own
 endpoint (it talks to Keycloak itself). It is **not** the intended client registration path.
 
+## Routes
+
+| Path | Downstream | Notes |
+|---|---|---|
+| `POST /api/auth/login` | Keycloak | rewritten to the token endpoint, public |
+| `POST /api/auth/register` | gateway itself | registration saga, public |
+| `/api/users/**`, `/api/cards/**` | User Service (`USER_SERVICE_URL`) | profiles and cards; JWT required |
+| `/api/orders/**`, `/api/items/**` | Order Service (`ORDER_SERVICE_URL`) | orders and their items; JWT required |
+| `/api/payments/**` | Payment Service (`PAYMENT_SERVICE_URL`) | payments; JWT required |
+
+Service URLs are defined per profile (see below). Only the gateway publishes a port
+(8080); the other services are reachable only inside the compose network. Internal
+Swagger/OpenAPI endpoints are **not** proxied — the docs are not part of the public API.
+
+## Profiles
+
+| Profile | Used for | Service URLs |
+|---|---|---|
+| `local` (default) | running on the host | `http://localhost:8180`-style defaults; an environment variable of the same name wins |
+| `docker` | compose | compose service names (`keycloak:8080`, `user-app:8081`, ...) |
+
 ## Build
 
 ```bash
@@ -46,30 +68,19 @@ mvnw.cmd spring-boot:run    # profile: local
 
 ## Run (docker)
 
-Built and started by `docker-compose.yaml` in this repository (profile: docker,
-service `api-gateway`, port 8080). The compose also builds `../authService`,
-`../userService` and `../orderService` — all four repositories must sit next to
-each other.
+The whole stack is assembled by the **master compose in the separate infrastructure
+repository** (`../infra`), which builds this service from its `Dockerfile` together
+with `authService`, `userService`, `orderService` and `paymentService`. Only the
+gateway publishes a port (8080).
 
-## Routes
+This repository keeps no compose file on purpose: infrastructure is versioned
+separately from the service code.
 
-| Path | Downstream | Notes |
-|---|---|---|
-| `POST /api/auth/login` | Keycloak | rewritten to the token endpoint |
-| `POST /api/auth/register` | gateway itself | registration saga (Keycloak + profile) |
-| `/api/users/**` | `USER_SERVICE_URL` (8081) | user profiles, cards |
-| `/api/orders/**` | `ORDER_SERVICE_URL` (8082) | orders; JWT required |
-| `/swagger-ui/**`, `/api-docs/**`, `/v3/api-docs/**` | `USER_SERVICE_URL` | userService OpenAPI |
+## Tests
 
-`ORDER_SERVICE_URL` defaults to `http://localhost:8082` locally and is set to
-`http://order-app:8082` in the docker compose.
-
-Only the userService Swagger UI is proxied: `/api-docs` is a single path and cannot
-point at two services. orderService OpenAPI is available directly on port 8082.
-
-## Status
-
-Implemented: routes (login proxy, `/api/users/**`, `/api/orders/**`, swagger proxy),
-reactive JWT security, the custom registration flow with compensation, and tests for
-the whole flow (`RegistrationFlowTest`, `OrderRouteTest`, WebTestClient with mocked
-downstream clients).
+- `RegistrationFlowTest` — registration saga: happy path, both compensation cases,
+  Keycloak-side 409, request validation, JWT requirement.
+- `RouteContractTest` — every route forwards to the right downstream with the original
+  path and the client's `Authorization` header; login is rewritten; docs are not public.
+- `KeycloakAdminClientTest` / `UserServiceClientTest` (MockWebServer) — Admin API contract,
+  error translation, compensating delete, admin token cache.

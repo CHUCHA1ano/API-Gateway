@@ -1,0 +1,8 @@
+# Local development profile (active by default): every service runs on localhost.
+# An environment variable of the same name still wins over the default below.
+services:
+  keycloak-url: ${KEYCLOAK_ADMIN_URL:http://localhost:8180}
+  keycloak-jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8180/realms/jacapp/protocol/openid-connect/certs}
+  user-url: ${USER_SERVICE_URL:http://localhost:8081}
+  order-url: ${ORDER_SERVICE_URL:http://localhost:8082}
+  payment-url: ${PAYMENT_SERVICE_URL:http://localhost:8083}
