@@ -29,7 +29,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicReference;
 
 @Service
 public class KeycloakAdminClient {
@@ -38,12 +37,25 @@ public class KeycloakAdminClient {
 
     private static final String USER_ROLE = "USER";
 
-    private static final Duration ADMIN_TOKEN_CACHE_TTL = Duration.ofMinutes(10);
+    /** Safety margin: the token is renewed a bit before Keycloak considers it expired. */
+    private static final Duration TOKEN_EXPIRY_MARGIN = Duration.ofSeconds(30);
+
+    /** Never cache a token for less than this, even if {@code expires_in} is tiny. */
+    private static final Duration MIN_TOKEN_TTL = Duration.ofSeconds(10);
 
     private final WebClient webClient;
     private final KeycloakProperties properties;
     private final Map<String, String> roleIds = new ConcurrentHashMap<>();
-    private final AtomicReference<CachedAdminToken> cachedAdminToken = new AtomicReference<>();
+    /**
+     * Caches only a successful admin token, and only until its own expiry
+     * ({@code expires_in} minus a margin). A failed token request is never cached:
+     * otherwise one failure while Keycloak is still starting would fail every
+     * registration for the whole TTL.
+     */
+    private final Mono<CachedAdminToken> cachedAdminToken = Mono.defer(this::requestAdminToken)
+            .map(token -> new CachedAdminToken(
+                    token.accessToken(), Instant.now().plus(tokenTtl(token.expiresIn()))))
+            .cache(value -> remaining(value.validUntil()), error -> Duration.ZERO, () -> Duration.ZERO);
 
     public KeycloakAdminClient(KeycloakProperties properties) {
         this.properties = properties;
@@ -148,16 +160,10 @@ public class KeycloakAdminClient {
     }
 
     private Mono<String> adminToken() {
-        CachedAdminToken cached = cachedAdminToken.get();
-        if (cached != null && Instant.now().isBefore(cached.validUntil())) {
-            return cached.token();
-        }
-        Mono<String> fresh = requestAdminToken().cache();
-        cachedAdminToken.set(new CachedAdminToken(fresh, Instant.now().plus(ADMIN_TOKEN_CACHE_TTL)));
-        return fresh;
+        return cachedAdminToken.map(CachedAdminToken::token);
     }
 
-    private Mono<String> requestAdminToken() {
+    private Mono<TokenResponse> requestAdminToken() {
         return Mono.defer(() -> {
             MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
             form.add("grant_type", "client_credentials");
@@ -175,9 +181,19 @@ public class KeycloakAdminClient {
                             return Mono.error(new KeycloakIntegrationException(
                                     "Keycloak did not return an admin access token"));
                         }
-                        return Mono.just(token.accessToken());
+                        return Mono.just(token);
                     });
         }).onErrorMap(ex -> translate(ex, "obtain admin token"));
+    }
+
+    private static Duration tokenTtl(long expiresInSeconds) {
+        Duration ttl = Duration.ofSeconds(expiresInSeconds).minus(TOKEN_EXPIRY_MARGIN);
+        return ttl.compareTo(MIN_TOKEN_TTL) < 0 ? MIN_TOKEN_TTL : ttl;
+    }
+
+    private static Duration remaining(Instant validUntil) {
+        Duration left = Duration.between(Instant.now(), validUntil);
+        return left.isNegative() ? Duration.ZERO : left;
     }
 
     private UUID extractUserId(org.springframework.http.ResponseEntity<Void> response) {
@@ -216,6 +232,6 @@ public class KeycloakAdminClient {
         return new KeycloakIntegrationException("Keycloak call \"" + action + "\" failed", ex);
     }
 
-    private record CachedAdminToken(Mono<String> token, Instant validUntil) {
+    private record CachedAdminToken(String token, Instant validUntil) {
     }
 }
