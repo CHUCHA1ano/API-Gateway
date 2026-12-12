@@ -1,0 +1,59 @@
+spring:
+  application:
+    name: apiGateway
+  profiles:
+    active: local
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # No default here: the local and docker profiles define services.keycloak-jwk-set-uri.
+          jwk-set-uri: ${services.keycloak-jwk-set-uri}
+
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: login
+              uri: ${services.keycloak-url}
+              predicates:
+                - Path=/api/auth/login
+                - Method=POST
+              filters:
+                - RewritePath=/api/auth/login, /realms/jacapp/protocol/openid-connect/token
+            - id: user-service
+              uri: ${services.user-url}
+              predicates:
+                # User profiles and payment cards live in the User Service.
+                - Path=/api/users/**,/api/cards/**
+            - id: order-service
+              uri: ${services.order-url}
+              predicates:
+                # Orders and their items live in the Order Service.
+                - Path=/api/orders/**,/api/items/**
+            - id: payment-service
+              uri: ${services.payment-url}
+              predicates:
+                - Path=/api/payments/**
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+keycloak:
+  admin:
+    url: ${services.keycloak-url}
+    realm: ${KEYCLOAK_REALM:jacapp}
+    client-id: ${KEYCLOAK_CLIENT_ID:jacapp-backend}
+    client-secret: ${KEYCLOAK_CLIENT_SECRET}
+
+user-service:
+  base-url: ${services.user-url}
+  internal-api-key: ${INTERNAL_API_KEY}
